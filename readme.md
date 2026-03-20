@@ -1,20 +1,19 @@
-# FastAPI Template
+# Plans & Billing API
 
-> **Plantilla profesional de FastAPI lista para producción, con arquitectura MVC, versionado de API, seguridad, utilidades y mejores prácticas integradas.**
+> **API REST para gestión de planes, features y facturación de aplicaciones SaaS. Permite a organizaciones suscribirse a planes con features configurables, con seguimiento de uso, órdenes y transacciones.**
 
 ## Características
 
 | Categoría | Funcionalidad |
 |---|---|
+| **Dominio** | Planes, features, organizaciones, suscripciones, órdenes y transacciones |
 | **Arquitectura** | Patrón MVC (Routes → Controllers → Models), API versionada por sub-apps |
 | **Respuestas** | Envelope estándar (`ApiResponse[T]`) con helpers `success()`, `paginated()`, `empty()` |
 | **Middlewares** | Context, Logger (configurable), CORS, Rate Limiting, Request Size |
-| **Seguridad** | JWT (`JWTService`), cifrado Fernet (`CryptoService`), gestión de secretos |
-| **Base de Datos** | SQLAlchemy 2.0, SQL directo, Stored Procedures, pool de conexiones |
-| **Migraciones** | Alembic configurado y listo para usar |
+| **Base de Datos** | MySQL con SQLAlchemy (SQL directo + pool de conexiones) |
+| **Migraciones** | Alembic configurado con migración inicial de 14 tablas |
 | **Errores** | Handlers globales para `AppHttpException`, `RequestValidationError`, `RateLimitExceeded` |
 | **Paginación** | `PaginationDep` inyectable con `Depends()`, respuesta estandarizada |
-| **File Upload** | `save_upload()` / `save_uploads()` con validación de tipo y tamaño |
 | **Logging** | Logger centralizado con trazabilidad por Request ID |
 | **Configuración** | Variables de entorno centralizadas en `environments.py` |
 
@@ -25,11 +24,8 @@
 ### 1. Clonar y preparar
 
 ```bash
-git clone <tu-repositorio>
-cd fastapi-template
-
-# Si inicias un proyecto nuevo desde esta plantilla:
-rm -rf .git && git init
+git clone <repositorio>
+cd plans-billing-fastapi
 ```
 
 ### 2. Instalar uv (gestor de paquetes)
@@ -56,35 +52,39 @@ cp .env.example .env
 
 Editar `.env` con tus valores (ver [Variables de Entorno](#variables-de-entorno)).
 
-### 5. Ejecutar
+### 5. Inicializar base de datos
 
 ```bash
-# Desarrollo con hot-reload
-uv run uvicorn main:app --reload
+# Crear las tablas via Alembic
+uv run alembic upgrade head
 
-# Puerto específico
-uv run uvicorn main:app --reload --host 0.0.0.0 --port 8080
+# Alternativa: ejecutar el DDL directamente
+mysql -u <user> -p <database> < database/tables.sql
 ```
 
-### 6. Verificar
+### 6. Ejecutar
+
+```bash
+uv run uvicorn main:app --reload
+```
+
+### 7. Verificar
 
 | URL | Descripción |
 |---|---|
 | `http://localhost:8000/health` | Health check |
-| `http://localhost:8000/api/v1/docs` | Swagger UI v1 |
-| `http://localhost:8000/api/v1/redoc` | ReDoc v1 |
-| `http://localhost:8000/api/v1/test/ping` | Endpoint de prueba |
+| `http://localhost:8000/api/v1/docs` | Swagger UI |
+| `http://localhost:8000/api/v1/redoc` | ReDoc |
+| `http://localhost:8000/api/v1/plans/` | Planes disponibles (público) |
 
 ---
 
 ## Variables de Entorno
 
-Todas las variables se documentan en `.env.example`. A continuación el resumen completo:
-
 ```env
 # ======= Application =======
 APP_ENV=development          # development | production
-APP_NAME="FastAPI Project"
+APP_NAME="Plans & Billing API"
 SECRET_KEY=tu_clave_secreta  # python -c "import secrets; print(secrets.token_hex(32))"
 
 # ======= Logger =======
@@ -93,31 +93,30 @@ LOGGER_MIDDLEWARE_ENABLED=True
 LOGGER_MIDDLEWARE_SHOW_HEADERS=False
 LOGGER_MIDDLEWARE_SHOW_QUERY_PARAMS=True
 LOGGER_MIDDLEWARE_SHOW_BODY=True
-LOGGER_MIDDLEWARE_SHOW_PATH_PARAMS=True   # False = reemplaza URL con template de ruta
+LOGGER_MIDDLEWARE_SHOW_PATH_PARAMS=True
 LOGGER_EXCEPTIONS_ENABLED=False
 
 # ======= Docs =======
 DOCS_ENABLED=True            # False = desactiva /docs, /redoc y /openapi.json
 
 # ======= Rate Limiting =======
-RATE_LIMIT_DEFAULT=100/minute  # second | minute | hour | day
+RATE_LIMIT_DEFAULT=100/minute
 
 # ======= Pagination =======
-PAGINATION_MAX_SIZE=50       # Máximo items/página. Hard cap en código: 200.
+PAGINATION_MAX_SIZE=50
 
 # ======= Request Size =======
-REQUEST_MAX_SIZE_MB=10       # Aplica a POST, PUT, PATCH
+REQUEST_MAX_SIZE_MB=10
 
 # ======= CORS =======
-CORS_ORIGINS=*               # Separados por coma. Nota: * + credentials no funciona en browsers.
+CORS_ORIGINS=*
 
 # ======= Database =======
 DB_HOST=localhost
 DB_USER=username
 DB_PASS=password
-DB_NAME=database
+DB_NAME=plans_billing
 DB_PORT=3306
-DB_ENGINE=sqlite             # sqlite | mysql+pymysql | postgresql+psycopg2
 ```
 
 ---
@@ -125,231 +124,236 @@ DB_ENGINE=sqlite             # sqlite | mysql+pymysql | postgresql+psycopg2
 ## Estructura del Proyecto
 
 ```
-fastapi-template/
+plans-billing-fastapi/
 ├── app/
 │   ├── core/
 │   │   ├── context.py          # ContextVars de request (Request ID, IP, método, etc.)
-│   │   ├── database.py         # Clase Database (SQL directo, ORM, Stored Procedures)
+│   │   ├── database.py         # Clase Database (SQL directo, pool de conexiones)
 │   │   ├── environments.py     # Todas las variables de entorno centralizadas
 │   │   ├── limiter.py          # Singleton de slowapi Limiter (rate limiting)
 │   │   ├── logger.py           # get_logger() centralizado
 │   │   └── versioned_app.py    # Factory create_versioned_app() para sub-apps versionadas
 │   ├── controllers/
-│   │   └── user_controller.py  # Ejemplo de controller (CRUD de usuarios)
+│   │   ├── user_controller.py          # CRUD de usuarios
+│   │   ├── organization_controller.py  # CRUD de organizaciones y miembros
+│   │   ├── plan_controller.py          # CRUD de planes + asignación de features
+│   │   ├── feature_controller.py       # CRUD del catálogo de features
+│   │   ├── subscription_controller.py  # Suscribir, cancelar, upgrade/downgrade
+│   │   └── order_controller.py         # Consulta de órdenes y transacciones
 │   ├── exceptions/
-│   │   ├── AppHttpException.py     # Excepción HTTP personalizada con tracking
-│   │   ├── HandlerExceptions.py    # Handlers globales (App, Validation, RateLimit, Generic)
+│   │   ├── AppHttpException.py         # Excepción HTTP personalizada con tracking
+│   │   ├── HandlerExceptions.py        # Handlers globales
 │   │   └── __init__.py
 │   ├── middleware/
-│   │   ├── ContextMiddleware.py    # Genera Request ID, establece ContextVars
-│   │   ├── LoggerMiddleware.py     # Logging de requests/responses
-│   │   └── RequestSizeMiddleware.py # Valida tamaño máximo de body
+│   │   ├── ContextMiddleware.py        # Genera Request ID, establece ContextVars
+│   │   ├── LoggerMiddleware.py         # Logging de requests/responses
+│   │   └── RequestSizeMiddleware.py    # Valida tamaño máximo de body
 │   ├── models/
-│   │   ├── base.py             # DeclarativeBase, TimestampMixin (SQLAlchemy 2.0)
-│   │   ├── user.py             # Modelo ORM de ejemplo (para Alembic)
-│   │   ├── user_model.py       # Modelo de datos SQL directo (para MVC)
-│   │   └── __init__.py         # CRÍTICO: exportar modelos para Alembic
+│   │   ├── base.py                     # DeclarativeBase, TimestampMixin (SQLAlchemy 2.0)
+│   │   ├── user.py                     # Modelo ORM User (para Alembic autogenerate)
+│   │   ├── user_model.py               # SQL directo — usuarios
+│   │   ├── organization_model.py       # SQL directo — organizaciones y miembros
+│   │   ├── plan_model.py               # SQL directo — planes y plan_features
+│   │   ├── feature_model.py            # SQL directo — catálogo de features
+│   │   ├── subscription_model.py       # SQL directo — suscripciones y usage_records
+│   │   ├── order_model.py              # SQL directo — órdenes
+│   │   ├── transaction_model.py        # SQL directo — transacciones
+│   │   └── __init__.py                 # Exporta modelos ORM para Alembic
 │   ├── routes/
-│   │   ├── health.py           # GET /health (sin versión, sin rate limiting)
+│   │   ├── health.py                   # GET /health
 │   │   └── v1/
-│   │       ├── routes.py       # Agregador de rutas v1
-│   │       └── test.py         # Endpoints de ejemplo y testing
-│   ├── security/
-│   │   ├── crypto.py           # CryptoService (Fernet — cifrado reversible)
-│   │   ├── jwt_service.py      # JWTService (crear y verificar tokens)
-│   │   └── secrets.py          # SecretManager (generar y derivar claves)
+│   │       ├── routes.py               # Agregador de todos los routers v1
+│   │       ├── test.py                 # Endpoints de ejemplo
+│   │       ├── users.py                # /users
+│   │       ├── organizations.py        # /organizations + /members
+│   │       ├── plans.py                # GET /plans (público) + /admin/plans
+│   │       ├── features.py             # /admin/features
+│   │       ├── subscriptions.py        # /organizations/{org_id}/subscription*
+│   │       └── orders.py               # /organizations/{org_id}/orders + /admin/orders
+│   ├── schemas/
+│   │   ├── user.py                     # UserCreate, UserUpdate, UserOut
+│   │   ├── organization.py             # OrganizationCreate/Update/Out, OrgMember*
+│   │   ├── plan.py                     # PlanCreate/Update/Out, PlanFeature*, PlanWithFeaturesOut
+│   │   ├── feature.py                  # FeatureCreate, FeatureUpdate, FeatureOut
+│   │   ├── subscription.py             # SubscriptionCreate/Out, UsageOut
+│   │   ├── order.py                    # OrderOut, OrderWithTransactionOut, TransactionOut
+│   │   └── __init__.py
 │   └── utils/
-│       ├── dict_utils.py       # _sanitize_dict() (uso interno)
-│       ├── file_upload.py      # save_upload() / save_uploads()
-│       ├── pagination.py       # PaginationParams, PaginationDep
-│       └── response.py         # ApiResponse[T], success(), paginated(), empty()
-├── uploads/                    # Archivos temporales (ignorado por git, excepto .gitkeep)
-├── alembic/                    # Migraciones de base de datos
-├── docs/                       # Documentación detallada
-├── main.py                     # Punto de entrada: monta sub-apps y /health
+│       ├── dict_utils.py               # _sanitize_dict() (uso interno)
+│       ├── file_upload.py              # save_upload() / save_uploads()
+│       ├── pagination.py               # PaginationParams, PaginationDep
+│       └── response.py                 # ApiResponse[T], success(), paginated(), empty()
+├── alembic/
+│   ├── versions/
+│   │   └── 0001_initial_schema.py      # Migración inicial — 14 tablas
+│   └── env.py                          # Configuración Alembic + filtro include_object
+├── database/
+│   └── tables.sql                      # DDL completo de referencia
+├── docs/                               # Documentación de componentes de infraestructura
+├── main.py                             # Punto de entrada
 ├── pyproject.toml
 └── .env.example
 ```
 
 ---
 
-## Arquitectura: API Versionada
+## Endpoints de la API
 
-Cada versión de la API es una **sub-aplicación FastAPI independiente** con sus propios middlewares, handlers y documentación.
+### Públicos (para el frontend)
 
 ```
-main.py
-├── GET /health              ← sin versión, sin rate limiting
-└── /api/v1  ←──────────────── v1_app (create_versioned_app("v1"))
-    ├── GET  /docs           ← Swagger de v1
-    ├── GET  /redoc          ← ReDoc de v1
-    └── /test/...            ← rutas de negocio v1
+GET  /api/v1/plans/          → Lista planes activos con features anidadas
+GET  /api/v1/plans/{slug}    → Detalle de un plan con sus features
 ```
 
-### Agregar v2
+### Usuarios
 
-```python
-# main.py
-from app.routes.v2.routes import router as v2_router
-
-v2_app = create_versioned_app("v2")
-v2_app.include_router(v2_router)
-app.mount("/api/v2", v2_app)
+```
+GET    /api/v1/users/              → Lista paginada de usuarios
+GET    /api/v1/users/{id}          → Detalle de usuario
+POST   /api/v1/users/              → Crear usuario
+PUT    /api/v1/users/{id}          → Actualizar usuario
+DELETE /api/v1/users/{id}          → Eliminar usuario
 ```
 
-Crear `app/routes/v2/routes.py` con los nuevos routers. Las rutas v1 no se afectan.
+### Organizaciones
 
----
+```
+GET    /api/v1/organizations/                              → Lista paginada
+GET    /api/v1/organizations/{org_id}                      → Detalle
+POST   /api/v1/organizations/                              → Crear organización
+PUT    /api/v1/organizations/{org_id}                      → Actualizar
+DELETE /api/v1/organizations/{org_id}                      → Soft delete
 
-## Patrones de Uso
-
-### Respuestas Estándar
-
-```python
-from app.utils.response import ApiResponse, success, paginated, empty
-
-# Respuesta simple
-@router.get("/{id}", response_model=ApiResponse[UserOut])
-async def get_user(id: int):
-    user = controller.get_user(id)
-    return success(data=user)
-
-# Con mensaje
-    return success(data=user, message="Usuario creado exitosamente")
-
-# Paginada
-@router.get("/", response_model=ApiResponse[list[UserOut]])
-async def list_users(pagination: PaginationDep):
-    users = model.find_all(limit=pagination.size, offset=pagination.offset)
-    total = model.count()
-    return paginated(users, total=total, pagination=pagination)
-
-# Sin contenido (DELETE)
-@router.delete("/{id}", response_model=ApiResponse[None])
-async def delete_user(id: int):
-    controller.delete_user(id)
-    return empty("Usuario eliminado exitosamente")
+GET    /api/v1/organizations/{org_id}/members              → Lista miembros
+POST   /api/v1/organizations/{org_id}/members              → Agregar miembro
+PUT    /api/v1/organizations/{org_id}/members/{user_id}    → Cambiar rol
+DELETE /api/v1/organizations/{org_id}/members/{user_id}    → Remover miembro
 ```
 
-**Formato de respuesta exitosa:**
-```json
-{"data": {"id": 1, "name": "John"}}
-{"data": [...], "pagination": {"page": 1, "size": 20, "total": 150, "pages": 8, "has_next": true, "has_prev": false}}
-{"message": "Usuario eliminado exitosamente"}
+### Suscripciones
+
+```
+GET    /api/v1/organizations/{org_id}/subscription         → Suscripción activa (con plan)
+GET    /api/v1/organizations/{org_id}/subscriptions        → Historial
+POST   /api/v1/organizations/{org_id}/subscription         → Suscribirse a un plan
+DELETE /api/v1/organizations/{org_id}/subscription         → Cancelar suscripción activa
+GET    /api/v1/organizations/{org_id}/subscription/usage   → Uso de features en ciclo activo
 ```
 
-**Formato de error** (independiente del envelope):
-```json
-{"detail": {"msg": "Usuario no encontrado", "type": "AppHttpException"}}
-{"detail": {"msg": "Error de validación en: email, age", "type": "RequestValidationError"}}
-{"detail": {"msg": "Demasiadas solicitudes. Límite: 100 per 1 minute", "type": "RateLimitExceeded"}}
+### Órdenes (por organización)
+
+```
+GET /api/v1/organizations/{org_id}/orders              → Órdenes de la organización
+GET /api/v1/organizations/{org_id}/orders/{order_id}   → Orden + transacción
 ```
 
-### Paginación
+### Admin — Planes
 
-```python
-from app.utils.pagination import PaginationDep
-from app.utils.response import ApiResponse, paginated
+```
+GET    /api/v1/admin/plans/                                    → Lista todos los planes
+GET    /api/v1/admin/plans/{plan_id}                           → Detalle de plan
+POST   /api/v1/admin/plans/                                    → Crear plan
+PUT    /api/v1/admin/plans/{plan_id}                           → Actualizar plan
+DELETE /api/v1/admin/plans/{plan_id}                           → Eliminar plan
 
-@router.get("/users", response_model=ApiResponse[list[dict]])
-async def list_users(pagination: PaginationDep):
-    # pagination.page   → número de página (desde 1)
-    # pagination.size   → items por página
-    # pagination.offset → listo para SQL: LIMIT size OFFSET offset
-    users = model.find_all(limit=pagination.size, offset=pagination.offset)
-    total = model.count()
-    return paginated(users, total=total, pagination=pagination)
+GET    /api/v1/admin/plans/{plan_id}/features                  → Features del plan
+POST   /api/v1/admin/plans/{plan_id}/features                  → Asignar feature
+PUT    /api/v1/admin/plans/{plan_id}/features/{feature_id}     → Actualizar límite
+DELETE /api/v1/admin/plans/{plan_id}/features/{feature_id}     → Remover feature
 ```
 
-Query params: `GET /users?page=2&size=10`
+### Admin — Features
 
-### File Upload
-
-```python
-from fastapi import File, UploadFile
-from pathlib import Path
-from app.utils.file_upload import save_upload, save_uploads
-from app.utils.response import ApiResponse, success
-
-@router.post("/avatar", response_model=ApiResponse[dict])
-async def upload_avatar(file: UploadFile = File(...)):
-    file_info = await save_upload(
-        file,
-        allowed_types=["image/jpeg", "image/png", "image/webp"],
-        max_size_mb=2,
-    )
-    file_path = Path(file_info["path"])
-    try:
-        content = file_path.read_bytes()
-        # Subir a S3, procesar imagen, etc.
-        return success(data={"url": "..."}, message="Avatar actualizado")
-    finally:
-        if file_path.exists():
-            file_path.unlink()  # Siempre eliminar el temporal
+```
+GET    /api/v1/admin/features/              → Catálogo de features (con filtros)
+GET    /api/v1/admin/features/{feature_id}  → Detalle de feature
+POST   /api/v1/admin/features/              → Crear feature
+PUT    /api/v1/admin/features/{feature_id}  → Actualizar feature
+DELETE /api/v1/admin/features/{feature_id}  → Eliminar feature
 ```
 
-### Excepciones
+### Admin — Órdenes
 
-```python
-from app.exceptions import AppHttpException
-
-raise AppHttpException(
-    message="Usuario no encontrado",
-    status_code=404,
-    context={"user_id": user_id}  # Solo visible en APP_ENV=development
-)
 ```
-
-### Rate Limiting por Ruta
-
-```python
-from fastapi import Request
-from app.core.limiter import limiter
-
-@router.post("/login")
-@limiter.limit("5/minute")          # Límite específico para este endpoint
-async def login(request: Request):  # request es requerido por slowapi
-    ...
-```
-
-### Context (Request ID, IP, etc.)
-
-```python
-from app.core.context import current_http_identifier, current_request_ip
-
-request_id = current_http_identifier.get()
-client_ip  = current_request_ip.get()
+GET /api/v1/admin/orders/              → Todas las órdenes (paginada)
+GET /api/v1/admin/orders/{order_id}    → Orden + transacción
 ```
 
 ---
 
-## Flujo de una Request
+## Flujo de Suscripción
+
+Al suscribir una organización a un plan, el sistema ejecuta un flujo atómico de 4 pasos:
 
 ```
-Cliente
-  ↓
-RequestSizeMiddleware  → rechaza si body > REQUEST_MAX_SIZE_MB (POST/PUT/PATCH)
-  ↓
-CORSMiddleware         → agrega headers CORS, maneja preflight OPTIONS
-  ↓
-ContextMiddleware      → genera Request ID, establece ContextVars
-  ↓
-LoggerMiddleware       → inicia timer, loguea request
-  ↓
-SlowAPIMiddleware      → verifica rate limit por IP
-  ↓
-ExceptionMiddleware    → captura excepciones → handlers → JSONResponse
-  ↓
-Endpoint               → Controller → Model → Database
-  ↓
-(respuesta sube por el mismo stack en orden inverso)
-  ↓
-LoggerMiddleware       → loguea response (status, duración)
-  ↓
-ContextMiddleware      → inyecta X-Request-ID en headers, limpia contexto
-  ↓
-Cliente recibe respuesta con header X-Request-ID
+1. Crear orden (status: pending)
+      ↓
+2. Registrar transacción exitosa (gateway: internal)
+      ↓
+3. Marcar orden como pagada (status: paid)
+      ↓
+4. Crear suscripción vinculada a la orden y transacción
 ```
+
+**Comportamiento:**
+- Si la organización ya tiene una suscripción activa → se cancela antes de crear la nueva.
+- Si intenta suscribirse al mismo plan activo → error 409.
+- Si el plan tiene `trial_days > 0` → suscripción en estado `trialing`, monto = $0.
+- El tipo de orden se determina automáticamente: `new` | `upgrade` | `downgrade`.
+
+---
+
+## Formato de Respuestas
+
+**Respuesta exitosa:**
+```json
+{ "data": { "id": 1, "name": "Pro Plan" } }
+```
+
+**Lista paginada:**
+```json
+{
+  "data": [...],
+  "pagination": {
+    "page": 1, "size": 20, "total": 150,
+    "pages": 8, "has_next": true, "has_prev": false
+  }
+}
+```
+
+**Sin contenido (DELETE):**
+```json
+{ "message": "Eliminado exitosamente" }
+```
+
+**Error:**
+```json
+{ "detail": { "msg": "Plan no encontrado", "type": "AppHttpException" } }
+```
+
+---
+
+## Base de Datos
+
+14 tablas en orden de dependencias FK:
+
+| # | Tabla | Descripción |
+|---|-------|-------------|
+| 1 | `users` | Administradores del sistema y miembros de organizaciones |
+| 2 | `organizations` | Tenants/clientes que se suscriben a planes |
+| 3 | `organization_users` | Relación org ↔ user con roles (owner/admin/member/viewer) |
+| 4 | `plans` | Catálogo de planes (monthly/yearly/one_time) |
+| 5 | `features` | Catálogo de features con tipo, unidad y categoría |
+| 6 | `plan_features` | Features asignadas a cada plan con límites |
+| 7 | `feature_overage_config` | Configuración de cobro por exceso de uso |
+| 8 | `feature_tier_pricing` | Precios escalonados por volumen |
+| 9 | `orders` | Órdenes comerciales (new/upgrade/downgrade) |
+| 10 | `transactions` | Pagos asociados a órdenes |
+| 11 | `subscriptions` | Suscripción activa de una org con FK a orden y transacción |
+| 12 | `subscription_topups` | Recargas puntuales sobre suscripciones |
+| 13 | `overage_records` | Cobros por uso excedido |
+| 14 | `usage_records` | Consumo acumulado de features por ciclo de facturación |
 
 ---
 
@@ -367,36 +371,21 @@ uv remove <paquete>
 uv sync
 
 # Migraciones
-uv run alembic revision --autogenerate -m "descripción"
 uv run alembic upgrade head
 uv run alembic downgrade -1
 uv run alembic current
 uv run alembic history
+uv run alembic revision --autogenerate -m "descripción"
 ```
 
 ---
 
-## Documentación
-
-- [Inicio Rápido](docs/getting-started.md)
-- [Estructura del Proyecto](docs/project-structure.md)
-- [API Versionada](docs/features/api-versioning.md)
-- [Respuestas Estándar](docs/features/response-format.md)
-- [Paginación](docs/features/pagination.md)
-- [File Upload](docs/features/file-upload.md)
-- [Rate Limiting](docs/features/rate-limiting.md)
-- [CORS](docs/features/cors.md)
-- [Middlewares](docs/features/middlewares.md)
-- [Sistema de Logging](docs/features/logging.md)
-- [Manejo de Excepciones](docs/features/exceptions.md)
-- [Base de Datos](docs/features/database.md)
-- [Migraciones](README_MIGRATIONS.md)
-
 ## Tecnologías
 
 - **[FastAPI](https://fastapi.tiangolo.com/)** — Framework web moderno y rápido
-- **[SQLAlchemy 2.0](https://docs.sqlalchemy.org/)** — ORM y SQL toolkit
+- **[SQLAlchemy 2.0](https://docs.sqlalchemy.org/)** — ORM y SQL toolkit con pool de conexiones
 - **[Alembic](https://alembic.sqlalchemy.org/)** — Migraciones de base de datos
+- **[MySQL](https://www.mysql.com/)** — Base de datos relacional con charset utf8mb4
 - **[Pydantic v2](https://docs.pydantic.dev/)** — Validación de datos y schemas
 - **[slowapi](https://github.com/laurentS/slowapi)** — Rate limiting para Starlette/FastAPI
 - **[uv](https://github.com/astral-sh/uv)** — Gestor de paquetes ultrarrápido
