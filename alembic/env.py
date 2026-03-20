@@ -55,6 +55,20 @@ def get_url() -> str:
     return f"mysql+pymysql://{DB_USER}:{DB_PASS}@{DB_HOST}:{DB_PORT}/{DB_NAME}?charset=utf8mb4"
 
 
+def include_object(object, name, type_, reflected, compare_to):
+    """
+    Filtro para autogenerate: ignora tablas que existen en la BD
+    pero no están definidas como modelos ORM (tablas SQL-direct).
+
+    Sin este filtro, `alembic revision --autogenerate` generaría
+    `op.drop_table()` para todas las tablas que no tienen ORM model
+    (plans, features, organizations, subscriptions, etc.).
+    """
+    if type_ == "table" and reflected and compare_to is None:
+        return False
+    return True
+
+
 def run_migrations_offline() -> None:
     """Run migrations in 'offline' mode.
 
@@ -73,8 +87,9 @@ def run_migrations_offline() -> None:
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
-        compare_type=True,  # Detecta cambios en tipos de datos
-        compare_server_default=True,  # Detecta cambios en valores default
+        compare_type=True,
+        compare_server_default=True,
+        include_object=include_object,
     )
 
     with context.begin_transaction():
@@ -106,8 +121,9 @@ def run_migrations_online() -> None:
         context.configure(
             connection=connection,
             target_metadata=target_metadata,
-            compare_type=True,  # Detecta cambios en tipos de datos
-            compare_server_default=True,  # Detecta cambios en valores default
+            compare_type=True,
+            compare_server_default=True,
+            include_object=include_object,
         )
 
         with context.begin_transaction():
