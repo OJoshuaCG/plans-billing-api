@@ -9,7 +9,9 @@ Este modelo demuestra las mejores prácticas para definir modelos con:
 - Comentarios descriptivos
 """
 
-from sqlalchemy import Boolean, String, Text
+from datetime import datetime
+
+from sqlalchemy import Boolean, DateTime, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, TimestampMixin
@@ -77,6 +79,12 @@ class User(Base, TimestampMixin):
         server_default="0",
         nullable=False,
         comment="Indica si el usuario tiene privilegios de superusuario",
+    )
+
+    last_login_at: Mapped[datetime | None] = mapped_column(
+        DateTime,
+        nullable=True,
+        comment="Última vez que el usuario inició sesión",
     )
 
     def __repr__(self) -> str:
